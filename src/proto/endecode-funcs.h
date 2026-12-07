@@ -923,7 +923,9 @@ static inline void decode_##name(char **pptr, struct name *x)                 \
     {                                                                         \
         case en1: decode_##ut1(pptr, &x->uname.un1); break;                   \
         case en2: decode_##ut2(pptr, &x->uname.un2); break;                   \
-        default: assert(0);                                                   \
+        default:                                                              \
+            PINT_decode_set_failed();                                         \
+            break;                                                            \
     }                                                                         \
 };
 /* 3 fields, then an array, then 2 fields, then an array */
