@@ -211,13 +211,20 @@ int PINT_server_req_get_credential(
  *
  * provides a string representation of the server operation number
  *
- * returns a pointer to a static string (DONT FREE IT) on success,
- * null on failure
+ * returns a pointer to a static string (DONT FREE IT). An out of
+ * range op, or an op with no parameters, is "unknown".
  */
 const char* PINT_map_server_op_to_string(enum PVFS_server_op op)
 {
-    CHECK_OP(op);
-    return PINT_server_req_table[op].params->string_name;
+    int op_num = (int)op;
+
+    if (op_num < 0 || op_num >= PVFS_SERV_NUM_OPS ||
+        PINT_server_req_table[op_num].params == NULL ||
+        PINT_server_req_table[op_num].params->string_name == NULL)
+    {
+        return "unknown";
+    }
+    return PINT_server_req_table[op_num].params->string_name;
 }
 
 /*

@@ -2689,7 +2689,8 @@ struct PINT_state_machine_s *server_op_state_get_machine(int op)
         }
     default :
         {
-            if (op >= 0 && op < PVFS_SERV_NUM_OPS)
+            if (op >= 0 && op < PVFS_SERV_NUM_OPS &&
+                PINT_server_req_table[op].params)
                 return PINT_server_req_table[op].params->state_machine;
             else
                 return NULL;
