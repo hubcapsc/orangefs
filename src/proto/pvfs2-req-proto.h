@@ -1641,8 +1641,18 @@ struct PVFS_servreq_small_io
          * we know it will not be freed unil the small io state machine  \
          * has completed.                                                \
          */                                                              \
-        (x)->buffer = (*pptr);                                           \
-        (*pptr) += (x)->total_bytes;                                     \
+        if ((x)->total_bytes < 0 ||                                      \
+            (x)->total_bytes > PINT_SMALL_IO_MAXSIZE)                    \
+        {                                                                \
+            (x)->buffer = NULL;                                          \
+            PINT_decode_set_failed();                                    \
+        }                                                                \
+        else                                                             \
+        {                                                                \
+            (x)->buffer = (*pptr);                                       \
+            if (PINT_decode_advance(pptr, (x)->total_bytes) < 0)         \
+                (x)->buffer = NULL;                                      \
+        }                                                                \
     }                                                                    \
 } while (0)
 #endif
@@ -1723,8 +1733,18 @@ struct PVFS_servresp_small_io
         decode_PVFS_size(pptr, &(x)->result_size);  \
         if((x)->io_type == PVFS_IO_READ)            \
         {                                           \
-            (x)->buffer = (*pptr);                  \
-            (*pptr) += (x)->result_size;            \
+            if ((x)->result_size < 0 ||             \
+                (x)->result_size > PINT_SMALL_IO_MAXSIZE) \
+            {                                       \
+                (x)->buffer = NULL;                 \
+                PINT_decode_set_failed();           \
+            }                                       \
+            else                                    \
+            {                                       \
+                (x)->buffer = (*pptr);              \
+                if (PINT_decode_advance(pptr, (x)->result_size) < 0) \
+                    (x)->buffer = NULL;             \
+            }                                       \
         }                                           \
     } while(0)
 #endif
