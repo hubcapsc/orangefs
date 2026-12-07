@@ -344,6 +344,15 @@ static PINT_sm_action get_user_cert_ldap_lookup(
 
     /* allocate decrypt buffer */
     flen = RSA_size(rsa_pubkey);
+    if (flen <= 0 ||
+        s_op->req->u.mgmt_get_user_cert.enc_pwd == NULL ||
+        s_op->req->u.mgmt_get_user_cert.enc_pwd_size != (PVFS_size)flen)
+    {
+        PINT_SECURITY_ERROR(-PVFS_EINVAL,
+                            "encrypted password size does not match the key\n");
+        js_p->error_code = -PVFS_EINVAL;
+        return SM_ACTION_COMPLETE;
+    }
     pwd = (unsigned char *) malloc(flen);
     if (pwd == NULL)
     {
@@ -396,7 +405,9 @@ static PINT_sm_action get_user_cert_gen_cert(
     EVP_PKEY *keypair = NULL;
     RSA *rsa_privkey, *rsa_uprivkey;
     unsigned char *dec_key, *pdec_key, *penc_key;
-    int ret, index, flen, dlen, bufrem, tlen;
+    int ret, index, flen, dlen, tlen;
+    size_t bufrem;
+    PVFS_size key_size;
     X509_NAME *name = NULL;
     X509_EXTENSION *ext;
     X509V3_CTX ctx;
@@ -417,7 +428,19 @@ static PINT_sm_action get_user_cert_gen_cert(
     /* alloc buffers */
     flen = RSA_size(rsa_privkey); /* block size */
     /* total enc. key size */
-    bufrem = s_op->req->u.mgmt_get_user_cert.enc_key_size; 
+    key_size = s_op->req->u.mgmt_get_user_cert.enc_key_size;
+    if (flen <= 0 ||
+        key_size <= 0 ||
+        key_size > PVFS_REQ_LIMIT_ENC_KEY ||
+        (key_size % (PVFS_size)flen) != 0 ||
+        s_op->req->u.mgmt_get_user_cert.enc_key == NULL)
+    {
+        PINT_SECURITY_ERROR(-PVFS_EINVAL,
+                            "encrypted key size is not a multiple of the key block\n");
+        js_p->error_code = -PVFS_EINVAL;
+        return SM_ACTION_COMPLETE;
+    }
+    bufrem = (size_t)key_size;
     dec_key = (unsigned char *) malloc(bufrem);
     if (dec_key == NULL)
     {
@@ -432,13 +455,21 @@ static PINT_sm_action get_user_cert_gen_cert(
     tlen = 0; /* total decrypted key len */
     while (bufrem > 0)
     {
-        gossip_debug(GOSSIP_SECURITY_DEBUG, "%s: decrypting key: bufrem = %d   "
-                     "flen = %d\n", __func__, bufrem, flen);
+        gossip_debug(GOSSIP_SECURITY_DEBUG, "%s: decrypting key: bufrem = %lu   "
+                     "flen = %d\n", __func__, (unsigned long)bufrem, flen);
+        if ((size_t)flen > bufrem)
+        {
+            PINT_SECURITY_ERROR(-PVFS_EINVAL, "encrypted key block overruns "
+                                "the buffer\n");
+            js_p->error_code = -PVFS_EINVAL;
+            free(dec_key);
+            return SM_ACTION_COMPLETE;
+        }
         dlen = RSA_private_decrypt(flen, penc_key, pdec_key, rsa_privkey, 
                                    RSA_PKCS1_PADDING);
         gossip_debug(GOSSIP_SECURITY_DEBUG, "%s: decrypting key: dlen = %d\n",
                      __func__, dlen);
-        if (dlen < 0)
+        if (dlen < 0 || (size_t)dlen > bufrem)
         {
             PINT_SECURITY_ERROR(-PVFS_ESECURITY, "error decrypting user "
                                 "private key\n");
@@ -450,7 +481,7 @@ static PINT_sm_action get_user_cert_gen_cert(
         pdec_key += dlen;
         penc_key += flen;
         tlen += dlen;
-        bufrem -= flen;
+        bufrem -= (size_t)flen;
     }
 
     keypair = EVP_PKEY_new();

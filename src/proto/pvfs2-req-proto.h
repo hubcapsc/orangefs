@@ -2499,14 +2499,40 @@ struct PVFS_servreq_mgmt_get_user_cert
 } while (0)
 
 #define decode_PVFS_servreq_mgmt_get_user_cert(pptr,x) do { \
+    (x)->enc_pwd = NULL;                                    \
+    (x)->enc_key = NULL;                                    \
     decode_PVFS_fs_id(pptr, &(x)->fs_id);                   \
     decode_string(pptr, &(x)->userid);                      \
     decode_PVFS_size(pptr, &(x)->enc_pwd_size);             \
+    if (PINT_decode_failed() ||                             \
+        (x)->enc_pwd_size < 0 ||                            \
+        (x)->enc_pwd_size > PVFS_REQ_LIMIT_USERID_PWD)      \
+    {                                                       \
+        PINT_decode_set_failed();                           \
+        break;                                              \
+    }                                                       \
     (x)->enc_pwd = (*pptr);                                 \
-    (*pptr) += (x)->enc_pwd_size;                           \
+    if (PINT_decode_advance(pptr, (x)->enc_pwd_size) < 0)   \
+    {                                                       \
+        (x)->enc_pwd = NULL;                                \
+        break;                                              \
+    }                                                       \
     decode_PVFS_size(pptr, &(x)->enc_key_size);             \
+    if (PINT_decode_failed() ||                             \
+        (x)->enc_key_size < 0 ||                            \
+        (x)->enc_key_size > PVFS_REQ_LIMIT_ENC_KEY)         \
+    {                                                       \
+        (x)->enc_pwd = NULL;                                \
+        PINT_decode_set_failed();                           \
+        break;                                              \
+    }                                                       \
     (x)->enc_key = (*pptr);                                 \
-    (*pptr) += (x)->enc_key_size;                           \
+    if (PINT_decode_advance(pptr, (x)->enc_key_size) < 0)   \
+    {                                                       \
+        (x)->enc_pwd = NULL;                                \
+        (x)->enc_key = NULL;                                \
+        break;                                              \
+    }                                                       \
     decode_uint32_t(pptr, &(x)->exp);                       \
 } while (0)
 #endif
