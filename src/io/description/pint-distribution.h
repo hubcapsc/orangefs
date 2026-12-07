@@ -85,34 +85,56 @@ typedef struct PINT_dist_s {
  (roundup8(sizeof(*(d))) + roundup8((d)->name_size) + roundup8((d)->param_size))
 
 #ifdef __PINT_REQPROTO_ENCODE_FUNCS_C
+#include <string.h>
 #define encode_PINT_dist(pptr,x) do { PINT_dist *px = *(x); \
+    if (!px || !px->dist_name) { \
+	gossip_err("%s: encode_PINT_dist: distribution is null\n", __func__); \
+	break; \
+    } \
     encode_string(pptr, &px->dist_name); \
     if (!px->methods) { \
 	gossip_err("%s: encode_PINT_dist: methods is null\n", __func__); \
-	exit(1); \
+	break; \
     } \
     (px->methods->encode_lebf) (pptr, px->params); \
     align8(pptr); \
 } while (0)
 #define decode_PINT_dist(pptr,x) do { PINT_dist tmp_dist; PINT_dist *px; \
+    *(x) = NULL; \
+    memset(&tmp_dist, 0, sizeof(tmp_dist)); \
+    if (PINT_decode_failed()) \
+        break; \
     decode_string(pptr, &tmp_dist.dist_name); \
-    tmp_dist.params = 0; \
-    tmp_dist.methods = 0; \
-    /* bizzare lookup function fills in most fields */ \
-    PINT_dist_lookup(&tmp_dist); \
-    if (!tmp_dist.methods) { \
-	gossip_err("%s: decode_PINT_dist: methods is null\n", __func__); \
-	exit(1); \
+    if (PINT_decode_failed() || !tmp_dist.dist_name) { \
+        PINT_decode_set_failed(); \
+        break; \
+    } \
+    /* lookup fills in the registered methods for a known name */ \
+    if (PINT_dist_lookup(&tmp_dist) != 0 || !tmp_dist.methods) { \
+	gossip_err("%s: decode_PINT_dist: unknown distribution\n", __func__); \
+        PINT_decode_set_failed(); \
+        break; \
     } \
     /* later routines assume dist is a big contiguous thing, do so */ \
-    *(x) = px = decode_malloc(PINT_DIST_PACK_SIZE(&tmp_dist)); \
-       px->dist_name = tmp_dist.dist_name; \
-       px->name_size = tmp_dist.name_size; \
-       px->param_size = tmp_dist.param_size; \
-       px->params = tmp_dist.params; \
-       px->methods = tmp_dist.methods; \
+    px = decode_malloc(PINT_DIST_PACK_SIZE(&tmp_dist)); \
+    if (!px) { \
+        PINT_decode_set_failed(); \
+        break; \
+    } \
+    *(x) = px; \
+    px->dist_name = tmp_dist.dist_name; \
+    px->name_size = tmp_dist.name_size; \
+    px->param_size = tmp_dist.param_size; \
+    px->params = tmp_dist.params; \
+    px->methods = tmp_dist.methods; \
     px->dist_name = (char *) px + roundup8(sizeof(*px)); \
-    memcpy(px->dist_name, tmp_dist.dist_name, tmp_dist.name_size); \
+    if (tmp_dist.name_size < 0 || \
+        (size_t)tmp_dist.name_size > (size_t)PINT_DIST_NAME_SZ || \
+        !tmp_dist.dist_name) { \
+        PINT_decode_set_failed(); \
+        break; \
+    } \
+    memcpy(px->dist_name, tmp_dist.dist_name, (size_t)tmp_dist.name_size); \
     px->params = (void *)(px->dist_name + roundup8(px->name_size)); \
     (px->methods->decode_lebf) (pptr, px->params); \
     align8(pptr); \
