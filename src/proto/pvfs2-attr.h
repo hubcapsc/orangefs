@@ -127,7 +127,13 @@ typedef struct PVFS_metafile_attr_s PVFS_metafile_attr;
   decode_uint32_t(pptr, &(x)->mirror_copies_count);                     \
   decode_skip4(pptr,);                                                  \
   if (!PINT_decode_failed()) {                                          \
-    if ((x)->dfile_count != 0 &&                                        \
+    /* Same ceilings as PVFS_REQ_LIMIT_DFILE_COUNT and                  \
+     * PVFS_REQ_LIMIT_MIRROR_DFILE_COUNT. Kept as literals here because \
+     * those macros live in pvfs2-req-proto.h, which includes this file. */ \
+    if ((x)->dfile_count >= 1024 ||                                     \
+        (x)->mirror_copies_count >= 1024)                               \
+      PINT_decode_set_failed();                                         \
+    else if ((x)->dfile_count != 0 &&                                   \
         (uint64_t)(x)->mirror_copies_count >                            \
             UINT64_MAX / (uint64_t)(x)->dfile_count)                    \
       PINT_decode_set_failed();                                         \
@@ -165,6 +171,10 @@ typedef struct PVFS_metafile_attr_s PVFS_metafile_attr;
     decode_uint32_t(pptr, &(x)->dfile_count);                             \
     decode_skip4(pptr,);                                                  \
     if (!PINT_decode_failed()) {                                          \
+        /* PVFS_REQ_LIMIT_DFILE_COUNT; see the mirror decoder above. */   \
+        if ((x)->dfile_count >= 1024)                                     \
+            PINT_decode_set_failed();                                     \
+        else                                                              \
         (x)->dfile_array = PINT_decode_alloc_count(                       \
             (int64_t)(x)->dfile_count, sizeof(*(x)->dfile_array));        \
         for (dfiles_i=0; (x)->dfile_array &&                              \
