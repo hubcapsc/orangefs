@@ -13,7 +13,9 @@
 #define __SRC_PROTO_ENDECODE_FUNCS_H
 
 #include "src/io/bmi/bmi-byteswap.h"
+#include <stddef.h>
 #include <stdint.h>
+#include "pint-decode-limit.h"
 #ifdef WIN32
 typedef uint32_t u_int32_t;
 typedef uint64_t u_int64_t;
@@ -39,6 +41,7 @@ typedef uint64_t u_int64_t;
     *(pptr) += 8; \
 } while (0)
 #define decode_uint64_t(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 8)) { *(x) = 0; break; } \
     *(x) = bmitoh64(*(u_int64_t*) *(pptr)); \
     *(pptr) += 8; \
 } while (0)
@@ -48,6 +51,7 @@ typedef uint64_t u_int64_t;
     *(pptr) += 8; \
 } while (0)
 #define decode_int64_t(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 8)) { *(x) = 0; break; } \
     *(x) = bmitoh64(*(int64_t*) *(pptr)); \
     *(pptr) += 8; \
 } while (0)
@@ -57,6 +61,7 @@ typedef uint64_t u_int64_t;
     *(pptr) += 4; \
 } while (0)
 #define decode_uint32_t(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 4)) { *(x) = 0; break; } \
     *(x) = bmitoh32(*(u_int32_t*) *(pptr)); \
     *(pptr) += 4; \
 } while (0)
@@ -75,6 +80,7 @@ typedef uint64_t u_int64_t;
     *(pptr) += 1; \
 } while (0)
 #define decode_char(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 1)) { *(x) = 0; break; } \
     *(x) = *(char *) *(pptr); \
     *(pptr) += 1; \
 } while (0)
@@ -84,6 +90,7 @@ typedef uint64_t u_int64_t;
     *(pptr) += 4; \
 } while (0)
 #define decode_int32_t(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 4)) { *(x) = 0; break; } \
     *(x) = bmitoh32(*(int32_t *) *(pptr)); \
     *(pptr) += 4; \
 } while (0)
@@ -101,6 +108,7 @@ typedef uint64_t u_int64_t;
 #endif
 
 #define decode_skip4(pptr,x) do { \
+    if (!PINT_decode_fits(*(pptr), 4)) break; \
     *(pptr) += 4; \
 } while (0)
 
@@ -145,17 +153,16 @@ typedef uint64_t u_int64_t;
 #define encode_string_size_check(pbuf) (strlen(*pbuf) + 5)
 
 #define decode_string(pptr,pbuf) do { \
-    u_int32_t len = bmitoh32(*(u_int32_t *) *(pptr)); \
-    *pbuf = *(pptr) + 4; \
-    *(pptr) += roundup8(4 + len + 1); \
+    if (PINT_decode_lpstring((pptr), (char **)(pbuf), NULL, 0) < 0) \
+        break; \
 } while (0)
 
-/* odd variation, space exists in some structure, must copy-in string */
+/* odd variation, space exists in some structure, must copy-in string.
+ * sizeof(pbuf) is the destination array, as in the varstrip parameter. */
 #define encode_here_string(pptr,pbuf) encode_string(pptr,pbuf)
 #define decode_here_string(pptr,pbuf) do { \
-    u_int32_t len = bmitoh32(*(u_int32_t *) *(pptr)); \
-    memcpy(pbuf, *(pptr) + 4, len + 1); \
-    *(pptr) += roundup8(4 + len + 1); \
+    if (PINT_decode_lpstring((pptr), NULL, (char *)(pbuf), sizeof(pbuf)) < 0) \
+        break; \
 } while (0)
 
 
@@ -168,10 +175,23 @@ typedef uint64_t u_int64_t;
     *(pptr) += roundup8(4 + len); \
 } while (0)
 #define decode_PVFS_ds_keyval(pptr,pbuf) do { \
-    u_int32_t len = bmitoh32(*(u_int32_t *) *(pptr)); \
+    u_int32_t len; \
+    size_t need, aligned; \
+    if (!PINT_decode_fits(*(pptr), 4)) break; \
+    len = bmitoh32(*(u_int32_t *) *(pptr)); \
+    if ((size_t)len > SIZE_MAX - 4) { \
+        PINT_decode_set_failed(); \
+        break; \
+    } \
+    need = 4u + (size_t)len; \
+    aligned = (need + 7u) & ~(size_t)7u; \
+    if (aligned < need || !PINT_decode_fits(*(pptr), aligned)) { \
+        PINT_decode_set_failed(); \
+        break; \
+    } \
     ((PVFS_ds_keyval *)pbuf)->buffer_sz = len; \
     ((PVFS_ds_keyval *)pbuf)->buffer = *(pptr) + 4; \
-    *(pptr) += roundup8(4 + len); \
+    *(pptr) += aligned; \
 } while (0)
 
 /*
@@ -204,6 +224,18 @@ static inline void decode_free (void *p) {
 #define decode_malloc(n) ((n) != 0 ? malloc(n) : 0)
 #define decode_free(n) free(n)
 #endif
+
+/* Allocate a counted array. The caller loops only while dest is
+ * non-NULL, so a failed or zero count is not used as a trip count.
+ * Element decoders may be statement macros, so the loop stays outside. */
+#define PINT_DECODE_ARRAY_ALLOC(dest, count) \
+    do { \
+        if (PINT_decode_failed()) \
+            (dest) = NULL; \
+        else \
+            (dest) = PINT_decode_alloc_count((int64_t)(count), \
+                                             sizeof(*(dest))); \
+    } while (0)
 
 /*
  * These wrappers define functions to do the encoding of the types or
@@ -613,9 +645,9 @@ static inline void encode_##name(char **pptr, const sname *x) { typeof(tn1) i; \
 static inline void decode_##name(char **pptr, sname *x) { typeof(tn1) i; \
     decode_##t1(pptr, &x->x1); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
 }
 
 /* one field then two arrays */
@@ -631,12 +663,12 @@ static inline void encode_##name(char **pptr, const sname *x) { typeof(tn1) i; \
 static inline void decode_##name(char **pptr, sname *x) { typeof(tn1) i; \
     decode_##t1(pptr, &x->x1); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
-    x->a2 = decode_malloc(x->n1 * sizeof(*x->a2)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta2(pptr, &(x)->a2[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n1); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta2(pptr, &(x)->a2[i]); \
 }
 
 
@@ -667,13 +699,13 @@ static inline void encode_##name(char **pptr, const struct name *x) { int i; \
 static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t1(pptr, &x->x1); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
         decode_##ta1(pptr, &(x)->a1[i]); \
     decode_##t2(pptr, &x->x2); \
     decode_##tn2(pptr, &x->n2); \
-    x->a2 = decode_malloc(x->n2 * sizeof(*x->a2)); \
-    for (i=0; i<x->n2; i++) \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n2); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n2; i++) \
         decode_##ta2(pptr, &(x)->a2[i]); \
 }
 
@@ -690,9 +722,9 @@ static inline void decode_##name(char **pptr, sname *x) { int i; \
     decode_##t1(pptr, &x->x1); \
     decode_##t2(pptr, &x->x2); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
 }
 
 #define endecode_fields_2a(name, t1, x1, t2, x2, tn1, n1, ta1, a1) \
@@ -715,12 +747,12 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t1(pptr, &x->x1); \
     decode_##t2(pptr, &x->x2); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
-    x->a2 = decode_malloc(x->n1 * sizeof(*x->a2)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta2(pptr, &(x)->a2[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n1); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta2(pptr, &(x)->a2[i]); \
 }
 
 /* 3 fields, then an array */
@@ -738,9 +770,9 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t2(pptr, &x->x2); \
     decode_##t3(pptr, &x->x3); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
 }
 
 /* special case where we have two arrays of the same size after 4 fields */
@@ -762,12 +794,12 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t3(pptr, &x->x3); \
     decode_##t4(pptr, &x->x4); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
-    x->a2 = decode_malloc(x->n1 * sizeof(*x->a2)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta2(pptr, &(x)->a2[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n1); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta2(pptr, &(x)->a2[i]); \
 }
 
 /* special case where we have three arrays of the same size after 4 
@@ -792,15 +824,15 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
      decode_##t3(pptr, &x->x3); \
      decode_##t4(pptr, &x->x4); \
      decode_##tn1(pptr, &x->n1); \
-     x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-     for (i=0; i<x->n1; i++) \
-     decode_##ta1(pptr, &(x)->a1[i]); \
-     x->a2 = decode_malloc(x->n1 * sizeof(*x->a2)); \
-     for (i=0; i<x->n1; i++) \
-     decode_##ta2(pptr, &(x)->a2[i]); \
-     x->a3 = decode_malloc(x->n1 * sizeof(*x->a3)); \
-     for (i=0; i<x->n1; i++) \
-     decode_##ta3(pptr, &(x)->a3[i]); \
+     PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+     for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+         decode_##ta1(pptr, &(x)->a1[i]); \
+     PINT_DECODE_ARRAY_ALLOC(x->a2, x->n1); \
+     for (i=0; x->a2 && !PINT_decode_failed() && i<x->n1; i++) \
+         decode_##ta2(pptr, &(x)->a2[i]); \
+     PINT_DECODE_ARRAY_ALLOC(x->a3, x->n1); \
+     for (i=0; x->a3 && !PINT_decode_failed() && i<x->n1; i++) \
+         decode_##ta3(pptr, &(x)->a3[i]); \
 }
 
 /* 4 fields, then an array */
@@ -820,9 +852,9 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t3(pptr, &x->x3); \
     decode_##t4(pptr, &x->x4); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
 }
 
 /* 5 fields, then an array */
@@ -844,9 +876,9 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t4(pptr, &x->x4); \
     decode_##t5(pptr, &x->x5); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
-	decode_##ta1(pptr, &(x)->a1[i]); \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
 }
 
 #ifdef WIN32
@@ -918,26 +950,16 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t2(pptr, &x->x2); \
     decode_##t3(pptr, &x->x3); \
     decode_##tn1(pptr, &x->n1); \
-    if (x->n1 > 0) \
-    { \
-        x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-        for (i=0; i<(int)(x->n1); i++) \
-            decode_##ta1(pptr, &(x)->a1[i]); \
-    } \
-    else \
-        x->a1 = NULL; \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
     align8(pptr); \
     decode_##t4(pptr, &x->x4); \
     decode_##t5(pptr, &x->x5); \
     decode_##tn2(pptr, &x->n2); \
-    if (x->n2 > 0) \
-    { \
-        x->a2 = decode_malloc(x->n2 * sizeof(*x->a2)); \
-        for (i=0; i<(int)(x->n2); i++) \
-            decode_##ta2(pptr, &(x)->a2[i]); \
-    } \
-    else \
-        x->a2 = NULL; \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n2); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n2; i++) \
+        decode_##ta2(pptr, &(x)->a2[i]); \
     align8(pptr); \
 }
 
@@ -966,26 +988,16 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t2(pptr, &x->x2); \
     decode_##t3(pptr, &x->x3); \
     decode_##tn1(pptr, &x->n1); \
-    if (x->n1 > 0) \
-    { \
-        x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-        for (i=0; i<(int)(x->n1); i++) \
-            decode_##ta1(pptr, &(x)->a1[i]); \
-    } \
-    else \
-        x->a1 = NULL; \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
+        decode_##ta1(pptr, &(x)->a1[i]); \
     align8(pptr); \
     decode_##t4(pptr, &x->x4); \
     decode_##t5(pptr, &x->x5); \
     decode_##tn2(pptr, &x->n2); \
-    if (x->n2 > 0) \
-    { \
-        x->a2 = decode_malloc(x->n2 * sizeof(*x->a2)); \
-        for (i=0; i<(int)(x->n2); i++) \
-            decode_##ta2(pptr, &(x)->a2[i]); \
-    } \
-    else \
-        x->a2 = NULL; \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n2); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n2; i++) \
+        decode_##ta2(pptr, &(x)->a2[i]); \
     align8(pptr); \
     decode_##t6(pptr, &x->x6); \
     align8(pptr); \
@@ -1012,11 +1024,11 @@ static inline void decode_##name(char **pptr, struct name *x) { int i; \
     decode_##t4(pptr, &x->x4); \
     decode_##t5(pptr, &x->x5); \
     decode_##tn1(pptr, &x->n1); \
-    x->a1 = decode_malloc(x->n1 * sizeof(*x->a1)); \
-    for (i=0; i<x->n1; i++) \
+    PINT_DECODE_ARRAY_ALLOC(x->a1, x->n1); \
+    for (i=0; x->a1 && !PINT_decode_failed() && i<x->n1; i++) \
         decode_##ta1(pptr, &(x)->a1[i]); \
-    x->a2 = decode_malloc(x->n1 * sizeof(*x->a2)); \
-    for (i=0; i<x->n1; i++) \
+    PINT_DECODE_ARRAY_ALLOC(x->a2, x->n1); \
+    for (i=0; x->a2 && !PINT_decode_failed() && i<x->n1; i++) \
         decode_##ta2(pptr, &(x)->a2[i]); \
 }
 

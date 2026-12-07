@@ -714,11 +714,26 @@ static int lebf_decode_req(
     char **p = &ptr;
     struct PVFS_server_req *req = &target_msg->stub_dec.req;
 
+    if (input_size < 0)
+    {
+        return -PVFS_EPROTO;
+    }
+
+    /* Zero the stub first. A failed decode still releases whatever
+     * pointers were filled in, and free(NULL) is safe. */
+    memset(req, 0, sizeof(*req));
     target_msg->buffer = req;
+    PINT_decode_limit_set(input_buffer,
+                          (char *)input_buffer + input_size);
 
     /* decode generic part of request (enough to get op number) */
     decode_PVFS_server_req(p, req);
     gossip_debug(GOSSIP_ENDECODE_DEBUG,"lebf_decode_req\n");
+    if (PINT_decode_failed())
+    {
+        ret = -PVFS_EPROTO;
+        goto out;
+    }
 
 #define CASE(tag,var) \
     case tag: decode_PVFS_servreq_##var(p, &req->u.var); break
@@ -785,11 +800,16 @@ static int lebf_decode_req(
             gossip_lerr("%s: invalid operation %d.\n", __func__, req->op);
             ret = -PVFS_EPROTO;
             goto out;
+
+        default:
+            gossip_lerr("%s: unknown operation %d.\n", __func__, req->op);
+            ret = -PVFS_EPROTO;
+            goto out;
     }
 
 #undef CASE
 
-    if (ptr != (char *) input_buffer + input_size)
+    if (PINT_decode_failed() || ptr != (char *) input_buffer + input_size)
     {
         gossip_lerr("%s: op %d consumed %ld bytes, but message was %d bytes.\n",
                     __func__, req->op, (long)(ptr - (char *) input_buffer), input_size);
@@ -797,6 +817,7 @@ static int lebf_decode_req(
     }
 
   out:
+    PINT_decode_limit_clear();
     return(ret);
 }
 
@@ -817,13 +838,28 @@ static int lebf_decode_resp(
     char **p = &ptr;
     struct PVFS_server_resp *resp = &target_msg->stub_dec.resp;
 
+    if (input_size < 0)
+    {
+        return -PVFS_EPROTO;
+    }
+
+    memset(resp, 0, sizeof(*resp));
     target_msg->buffer = resp;
+    PINT_decode_limit_set(input_buffer,
+                          (char *)input_buffer + input_size);
 
     /* decode generic part of response (including op number) */
     decode_PVFS_server_resp(p, resp);
     gossip_debug(GOSSIP_ENDECODE_DEBUG,"lebf_decode_resp\n");
+    if (PINT_decode_failed())
+    {
+        ret = -PVFS_EPROTO;
+        goto out;
+    }
 
-    if (resp->status != 0) 
+    /* An error response has no body. Do not require the cursor to
+     * land on the end of the buffer. */
+    if (resp->status != 0)
         goto out;
 
 #define CASE(tag,var) \
@@ -891,11 +927,16 @@ static int lebf_decode_resp(
             gossip_lerr("%s: invalid operation %d.\n", __func__, resp->op);
             ret = -PVFS_EPROTO;
             goto out;
+
+        default:
+            gossip_lerr("%s: unknown operation %d.\n", __func__, resp->op);
+            ret = -PVFS_EPROTO;
+            goto out;
     }
 
 #undef CASE
 
-    if (ptr != (char *) input_buffer + input_size) {
+    if (PINT_decode_failed() || ptr != (char *) input_buffer + input_size) {
         gossip_lerr("%s: op %d consumed %ld bytes, but message was %d bytes.\n",
                     __func__, resp->op, (long)(ptr - (char *) input_buffer),
                     input_size);
@@ -903,6 +944,7 @@ static int lebf_decode_resp(
     }
 
   out:
+    PINT_decode_limit_clear();
     return(ret);
 }
 

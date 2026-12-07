@@ -1326,14 +1326,20 @@ struct PVFS_servreq_mirror
    decode_uint32_t(pptr,&(x)->dst_count);                \
    decode_enum(pptr,&(x)->flow_type);                    \
    decode_enum(pptr,&(x)->encoding);                     \
-   (x)->dst_handle = decode_malloc((x)->dst_count *      \
-                                   sizeof(PVFS_handle)); \
-   (x)->wcIndex = decode_malloc((x)->dst_count *         \
-                               sizeof(uint32_t));        \
-   for (i=0; i<(x)->dst_count; i++)                      \
-   {                                                     \
-       decode_PVFS_handle(pptr,&(x)->dst_handle[i]);     \
-       decode_uint32_t(pptr,&(x)->wcIndex[i]);           \
+   (x)->dst_handle = NULL;                               \
+   (x)->wcIndex = NULL;                                  \
+   if (!PINT_decode_failed()) {                          \
+       (x)->dst_handle = PINT_decode_alloc_count(        \
+           (int64_t)(x)->dst_count, sizeof(PVFS_handle)); \
+       (x)->wcIndex = PINT_decode_alloc_count(           \
+           (int64_t)(x)->dst_count, sizeof(uint32_t));   \
+       for (i=0; (x)->dst_handle && (x)->wcIndex &&      \
+            !PINT_decode_failed() &&                     \
+            i<(int)(x)->dst_count; i++)                  \
+       {                                                 \
+           decode_PVFS_handle(pptr,&(x)->dst_handle[i]); \
+           decode_uint32_t(pptr,&(x)->wcIndex[i]);       \
+       }                                                 \
    }                                                     \
 } while (0)
 #endif
@@ -1372,14 +1378,19 @@ struct PVFS_servresp_mirror
   decode_PVFS_handle(pptr,&(x)->src_handle);                \
   decode_uint32_t(pptr,&(x)->src_server_nr);                \
   decode_uint32_t(pptr,&(x)->dst_count);                    \
-  (x)->bytes_written     = decode_malloc((x)->dst_count *   \
-                                         sizeof(uint32_t)); \
-  (x)->write_status_code = decode_malloc((x)->dst_count *   \
-                                         sizeof(uint32_t)); \
-  for (i=0; i<(x)->dst_count; i++ )                         \
-  {                                                         \
-      decode_uint32_t(pptr,&(x)->bytes_written[i]);         \
-      decode_uint32_t(pptr,&(x)->write_status_code[i]);     \
+  (x)->bytes_written = NULL;                                \
+  (x)->write_status_code = NULL;                            \
+  if (!PINT_decode_failed()) {                              \
+      (x)->bytes_written = PINT_decode_alloc_count(         \
+          (int64_t)(x)->dst_count, sizeof(uint32_t));       \
+      (x)->write_status_code = PINT_decode_alloc_count(     \
+          (int64_t)(x)->dst_count, sizeof(uint32_t));       \
+      for (i=0; (x)->bytes_written && (x)->write_status_code && \
+           !PINT_decode_failed() && i<(int)(x)->dst_count; i++) \
+      {                                                     \
+          decode_uint32_t(pptr,&(x)->bytes_written[i]);     \
+          decode_uint32_t(pptr,&(x)->write_status_code[i]); \
+      }                                                     \
   }                                                         \
 } while (0)
 #endif
@@ -2620,7 +2631,7 @@ encode_PVFS_server_req(char **pptr, const struct PVFS_server_req *x) {
 static inline void
 decode_PVFS_server_req(char **pptr, struct PVFS_server_req *x) {
     decode_enum(pptr, &x->op);
-    *pptr += 4;
+    decode_skip4(pptr,);
     decode_PVFS_capability(pptr, &x->capability);
     decode_PINT_hint(pptr, &x->hints);
 }

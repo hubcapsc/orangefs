@@ -122,17 +122,34 @@ typedef struct PVFS_metafile_attr_s PVFS_metafile_attr;
 } while (0)
 #define decode_PVFS_metafile_attr_mirror_dfiles(pptr,x) do {            \
   int dfiles_i, copy_i, handle_i;                                       \
+  uint64_t mirror_slots;                                                \
+  (x)->mirror_dfile_array = NULL;                                       \
   decode_uint32_t(pptr, &(x)->mirror_copies_count);                     \
   decode_skip4(pptr,);                                                  \
-  (x)->mirror_dfile_array = decode_malloc((x)->dfile_count         *    \
-                                          (x)->mirror_copies_count *    \
-                                          sizeof(PVFS_handle));         \
-  for (copy_i=0; copy_i<(x)->mirror_copies_count; copy_i++)             \
-    for (dfiles_i=0; dfiles_i<(x)->dfile_count; dfiles_i++)             \
-    {                                                                   \
-       handle_i = (copy_i * (x)->dfile_count) + dfiles_i;               \
-       decode_PVFS_handle(pptr, &(x)->mirror_dfile_array[handle_i]);    \
+  if (!PINT_decode_failed()) {                                          \
+    if ((x)->dfile_count != 0 &&                                        \
+        (uint64_t)(x)->mirror_copies_count >                            \
+            UINT64_MAX / (uint64_t)(x)->dfile_count)                    \
+      PINT_decode_set_failed();                                         \
+    else {                                                              \
+      mirror_slots = (uint64_t)(x)->dfile_count *                       \
+                     (uint64_t)(x)->mirror_copies_count;                \
+      if (mirror_slots > (uint64_t)INT64_MAX)                           \
+        PINT_decode_set_failed();                                       \
+      else                                                              \
+        (x)->mirror_dfile_array = PINT_decode_alloc_count(              \
+            (int64_t)mirror_slots, sizeof(PVFS_handle));                \
     }                                                                   \
+    for (copy_i=0; (x)->mirror_dfile_array && !PINT_decode_failed() &&  \
+           copy_i<(int)(x)->mirror_copies_count; copy_i++)              \
+      for (dfiles_i=0; dfiles_i<(int)(x)->dfile_count; dfiles_i++)      \
+      {                                                                 \
+         if (PINT_decode_failed())                                      \
+           break;                                                       \
+         handle_i = (copy_i * (int)(x)->dfile_count) + dfiles_i;        \
+         decode_PVFS_handle(pptr, &(x)->mirror_dfile_array[handle_i]);  \
+      }                                                                 \
+  }                                                                     \
 } while (0)
 #define encode_PVFS_metafile_attr_dfiles(pptr,x) do {                   \
     int dfiles_i;                                                       \
@@ -144,12 +161,20 @@ typedef struct PVFS_metafile_attr_s PVFS_metafile_attr;
 } while (0)
 #define decode_PVFS_metafile_attr_dfiles(pptr,x) do {                     \
     int dfiles_i;                                                         \
+    (x)->dfile_array = NULL;                                              \
     decode_uint32_t(pptr, &(x)->dfile_count);                             \
     decode_skip4(pptr,);                                                  \
-    (x)->dfile_array = decode_malloc((x)->dfile_count                     \
-      * sizeof(*(x)->dfile_array));                                       \
-    for (dfiles_i=0; dfiles_i<(x)->dfile_count; dfiles_i++)               \
-	decode_PVFS_handle(pptr, &(x)->dfile_array[dfiles_i]);            \
+    if (!PINT_decode_failed()) {                                          \
+        (x)->dfile_array = PINT_decode_alloc_count(                       \
+            (int64_t)(x)->dfile_count, sizeof(*(x)->dfile_array));        \
+        for (dfiles_i=0; (x)->dfile_array &&                              \
+               dfiles_i<(int)(x)->dfile_count; dfiles_i++)                \
+        {                                                                 \
+            if (PINT_decode_failed())                                     \
+                break;                                                    \
+            decode_PVFS_handle(pptr, &(x)->dfile_array[dfiles_i]);        \
+        }                                                                 \
+    }                                                                     \
     decode_PVFS_metafile_hint(pptr, &(x)->hint);                          \
 } while (0)
 #endif
@@ -356,16 +381,32 @@ typedef struct PVFS_object_attr PVFS_object_attr;
     if ((x)->mask & PVFS_ATTR_DISTDIR_ATTR) \
     { \
         int index_i;\
+        (x)->dist_dir_bitmap = NULL;\
+        (x)->dirdata_handles = NULL;\
         decode_PVFS_dist_dir_attr(pptr, &(x)->dist_dir_attr);\
-        (x)->dist_dir_bitmap = decode_malloc((x)->dist_dir_attr.bitmap_size * \
-            sizeof(PVFS_dist_dir_bitmap_basetype));\
-        for(index_i=0; index_i<(x)->dist_dir_attr.bitmap_size; index_i++)\
-            decode_PVFS_dist_dir_bitmap_basetype(pptr, &(x)->dist_dir_bitmap[index_i]);\
+        if (!PINT_decode_failed()) {\
+            (x)->dist_dir_bitmap = PINT_decode_alloc_count(\
+                (int64_t)(x)->dist_dir_attr.bitmap_size,\
+                sizeof(PVFS_dist_dir_bitmap_basetype));\
+            for(index_i=0; (x)->dist_dir_bitmap && \
+                  index_i<(x)->dist_dir_attr.bitmap_size; index_i++) {\
+                if (PINT_decode_failed())\
+                    break;\
+                decode_PVFS_dist_dir_bitmap_basetype(pptr, &(x)->dist_dir_bitmap[index_i]);\
+            }\
+        }\
         decode_skip4(pptr,);\
-        (x)->dirdata_handles = decode_malloc((x)->dist_dir_attr.num_servers * \
-            sizeof(*(x)->dirdata_handles));\
-        for(index_i=0; index_i<(x)->dist_dir_attr.num_servers; index_i++)\
-            decode_PVFS_handle(pptr, &(x)->dirdata_handles[index_i]);\
+        if (!PINT_decode_failed()) {\
+            (x)->dirdata_handles = PINT_decode_alloc_count(\
+                (int64_t)(x)->dist_dir_attr.num_servers,\
+                sizeof(*(x)->dirdata_handles));\
+            for(index_i=0; (x)->dirdata_handles && \
+                  index_i<(x)->dist_dir_attr.num_servers; index_i++) {\
+                if (PINT_decode_failed())\
+                    break;\
+                decode_PVFS_handle(pptr, &(x)->dirdata_handles[index_i]);\
+            }\
+        }\
     } \
     if (((x)->mask & PVFS_ATTR_DIR_DIRENT_COUNT) || \
         ((x)->mask & PVFS_ATTR_DIR_HINT)) \

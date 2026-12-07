@@ -427,42 +427,72 @@ void encode_PINT_hint(char **pptr, const PINT_hint *hint)
 
 void decode_PINT_hint(char **pptr, PINT_hint **hint)
 {
-    int count, i, type;
+    /* A request carries a handful of hints. Cap the loop so a huge
+     * count cannot spin after the per-field checks have failed. */
+    enum { PINT_HINT_DECODE_MAX = 64 };
+    uint32_t count = 0;
+    int i, type = 0;
     PINT_hint *new_hint = NULL;
     const struct PINT_hint_info *info;
 
+    *hint = NULL;
     decode_uint32_t(pptr, &count);
+    if (PINT_decode_failed())
+    {
+        return;
+    }
+    if (count > PINT_HINT_DECODE_MAX)
+    {
+        PINT_decode_set_failed();
+        return;
+    }
 
-    gossip_debug(GOSSIP_SERVER_DEBUG, "decoding %d hints from request\n",
+    gossip_debug(GOSSIP_SERVER_DEBUG, "decoding %u hints from request\n",
                  count);
 
-    for(i = 0; i < count; ++i)
+    for(i = 0; i < (int)count; ++i)
     {
+        char *type_string = NULL;
+        char *value = NULL;
+
+        if (PINT_decode_failed())
+        {
+            break;
+        }
         decode_uint32_t(pptr, &type);
         info = PINT_hint_get_info_by_type(type);
         if(info)
         {
             char *start;
             int len;
-            void *value = malloc(info->length);
-            if(!value)
+            void *decoded = malloc(info->length);
+            if(!decoded)
             {
-                    return;
+                PINT_decode_set_failed();
+                break;
             }
 
             start = *pptr;
-            info->decode(pptr, value);
+            info->decode(pptr, decoded);
+            if (PINT_decode_failed())
+            {
+                free(decoded);
+                break;
+            }
             len = (*pptr - start);
-            PVFS_hint_add(&new_hint, info->name, len, value);
-            free(value);
+            PVFS_hint_add(&new_hint, info->name, len, decoded);
+            free(decoded);
         }
         else
         {
-            char *type_string;
-            char *value;
             /* not a recognized hint, assume its a string */
             decode_string(pptr, &type_string);
             decode_string(pptr, &value);
+            if (PINT_decode_failed() || !type_string || !value)
+            {
+                PINT_decode_set_failed();
+                break;
+            }
             PVFS_hint_add(&new_hint, type_string, strlen(value) + 1, value);
         }
     }
