@@ -398,7 +398,7 @@ static void encode_params(char **pptr, void* params)
 static void decode_params(char **pptr, void* params)
 {
     PVFS_varstrip_params* varstrip_params = (PVFS_varstrip_params*)params;
-    decode_here_string(pptr, varstrip_params->strips);
+    decode_here_string(pptr, &varstrip_params->strips);
 }
 
 static void registration_init(void* params)

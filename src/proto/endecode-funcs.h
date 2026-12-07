@@ -157,11 +157,12 @@ typedef uint64_t u_int64_t;
         break; \
 } while (0)
 
-/* odd variation, space exists in some structure, must copy-in string.
- * sizeof(pbuf) is the destination array, as in the varstrip parameter. */
+/* Copy a length-prefixed string into an existing char array.
+ * Callers pass the address of that array (&dirent->d_name, &params->strips).
+ * sizeof(pbuf) is the pointer width; sizeof(*pbuf) is the array. */
 #define encode_here_string(pptr,pbuf) encode_string(pptr,pbuf)
 #define decode_here_string(pptr,pbuf) do { \
-    if (PINT_decode_lpstring((pptr), NULL, (char *)(pbuf), sizeof(pbuf)) < 0) \
+    if (PINT_decode_lpstring((pptr), NULL, (char *)(pbuf), sizeof(*(pbuf))) < 0) \
         break; \
 } while (0)
 
