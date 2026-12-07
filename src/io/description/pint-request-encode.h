@@ -3,10 +3,6 @@
 #define _PINT_REQUEST_ENCODE_H_
 
 #include "pvfs2-internal.h"
-
-/* max depth of a PINT_Request used in anything, just servreq IO now */
-#define PVFS_REQ_LIMIT_PINT_REQUEST_NUM  100
-
 #include "gossip.h"
 /* linearize the PINT_Request tree into a contiguous array */
 inline static int 
@@ -128,17 +124,28 @@ inline static
 int decode_PINT_Request(char ** pptr,
                         struct PINT_Request ** req)
 {
-    u_int32_t encti;
+    u_int32_t encti = 0;
     int i;
-    int numreq;
+    int numreq = 0;
     struct PINT_Request * rp;
 
+    *req = NULL;
     decode_int32_t(pptr, &numreq);
     decode_skip4(pptr,);
+    if (PINT_decode_failed())
+    {
+        return -PVFS_EPROTO;
+    }
+    if (numreq < 0 || numreq > PVFS_REQ_LIMIT_PINT_REQUEST_NUM)
+    {
+        PINT_decode_set_failed();
+        return -PVFS_EPROTO;
+    }
 
-    rp = decode_malloc((numreq + 1) * sizeof(struct PINT_Request));
+    rp = PINT_decode_alloc_count((int64_t)numreq + 1, sizeof(*rp));
     if(!rp)
     {
+        PINT_decode_set_failed();
         return -PVFS_ENOMEM;
     }
 
@@ -146,6 +153,10 @@ int decode_PINT_Request(char ** pptr,
 
     for (i = 0; i <= numreq; i++)
     {
+        if (PINT_decode_failed())
+        {
+            break;
+        }
         decode_PVFS_offset(pptr, &(rp+i)->offset);
         decode_int32_t(pptr, &(rp+i)->num_ereqs);
         decode_int32_t(pptr, &(rp+i)->num_blocks);
@@ -160,12 +171,21 @@ int decode_PINT_Request(char ** pptr,
         decode_int32_t(pptr, &(rp+i)->refcount);
         decode_skip4(pptr,);
 
-	/* put integer offsets into pointers, let PINT_Request_decode fix */
+	/* put integer offsets into pointers, let PINT_request_decode fix */
 	decode_uint32_t(pptr, &encti);
 	(rp+i)->ereq = (PINT_Request *)(uintptr_t) encti;
 
 	decode_uint32_t(pptr, &encti);
 	(rp+i)->sreq = (PINT_Request *)(uintptr_t) encti;
+    }
+
+    /* Element 0's count is overwritten from the wire. It has to name
+     * the same array that was allocated above. */
+    if (PINT_decode_failed() || rp->num_nested_req != numreq)
+    {
+        decode_free(rp);
+        PINT_decode_set_failed();
+        return -PVFS_EPROTO;
     }
 
     *req = rp;

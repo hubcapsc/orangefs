@@ -146,6 +146,9 @@ int PINT_request_decode(struct PINT_Request *req);
 void PINT_dump_packed_request(struct PINT_Request *req);
 void PINT_dump_request(struct PINT_Request *req);
 
+/* max depth of a PINT_Request used on the wire */
+#define PVFS_REQ_LIMIT_PINT_REQUEST_NUM  100
+
 #ifdef __PINT_REQPROTO_ENCODE_FUNCS_C
 #include "pint-request-encode.h"
 #endif

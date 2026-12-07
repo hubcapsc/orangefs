@@ -13,6 +13,15 @@
 #include <pint-request.h>
 #include <pint-distribution.h>
 #include "pvfs2-internal.h"
+#include "src/proto/pint-decode-limit.h"
+
+/* Unit tests link this file without the proto decoder. The strong
+ * definition in endecode-funcs.c overrides this when both are present. */
+#if defined(__GNUC__)
+__attribute__((weak)) void PINT_decode_set_failed(void)
+{
+}
+#endif
 
 #ifdef WIN32
 typedef uint32_t u_int32_t;
@@ -923,22 +932,50 @@ int PINT_request_encode(struct PINT_Request *req)
 /* This function coverts array indexes back to pointers after transport
  * The input Request MUST be committed
  */
+static int pint_request_rebase(struct PINT_Request *base,
+                               struct PINT_Request **slot,
+                               int nest)
+{
+	unsigned long off;
+
+	if ((u_int32_t)(intptr_t)(*slot) == (u_int32_t)-1)
+	{
+		*slot = NULL;
+		return 0;
+	}
+	off = (unsigned long)(uintptr_t)(*slot);
+	if (off > (unsigned long)nest)
+	{
+		return -1;
+	}
+	*slot = base + off;
+	return 0;
+}
+
 int PINT_request_decode(struct PINT_Request *req)
 {
 	int r;
-	if (!PINT_REQUEST_IS_PACKED(req))
+	int nest;
+	if (!req || !PINT_REQUEST_IS_PACKED(req))
+	{
+		PINT_decode_set_failed();
 		return -1;
-	for (r = 0; r <= PINT_REQUEST_NEST_SIZE(req); r++)
+	}
+	nest = PINT_REQUEST_NEST_SIZE(req);
+	if (nest < 0 || nest > PVFS_REQ_LIMIT_PINT_REQUEST_NUM)
+	{
+		PINT_decode_set_failed();
+		return -PVFS_EPROTO;
+	}
+	for (r = 0; r <= nest; r++)
 	{
 		/* type must match the encoding type in encode_PVFS_Request */
-		if ((u_int32_t)(intptr_t) req[r].ereq == (u_int32_t) -1)
-			req[r].ereq = 0;
-		else
-			req[r].ereq = &req[0] + (unsigned long) req[r].ereq;
-		if ((u_int32_t)(intptr_t) req[r].sreq == (u_int32_t) -1)
-			req[r].sreq = 0;
-		else
-			req[r].sreq = &req[0] + (unsigned long) req[r].sreq;
+		if (pint_request_rebase(req, &req[r].ereq, nest) < 0 ||
+		    pint_request_rebase(req, &req[r].sreq, nest) < 0)
+		{
+			PINT_decode_set_failed();
+			return -PVFS_EPROTO;
+		}
 	}
 	return 0;
 }
