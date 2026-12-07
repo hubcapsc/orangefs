@@ -75,8 +75,16 @@ static PINT_sm_action setparam_work(struct PINT_smcb *smcb, job_status_s *js_p)
     {
         case PVFS_SERV_PARAM_TURN_OFF_TIMEOUTS:
         {
+             char *value;
+             if (s_op->req->u.mgmt_setparam.value.type !=
+                 PVFS_MGMT_PARAM_TYPE_STRING ||
+                 s_op->req->u.mgmt_setparam.value.u.string_value == NULL)
+             {
+                 js_p->error_code = -PVFS_EINVAL;
+                 return SM_ACTION_COMPLETE;
+             }
              user_opts = PINT_server_config_mgr_get_config();
-             char *value = s_op->req->u.mgmt_setparam.value.u.string_value;
+             value = s_op->req->u.mgmt_setparam.value.u.string_value;
              gossip_err("%s: current server value(%d) requested value(%s)\n"
                        ,__func__,user_opts->bypass_timeout_check
                        ,value);
@@ -188,11 +196,25 @@ static PINT_sm_action setparam_work(struct PINT_smcb *smcb, job_status_s *js_p)
 
         case PVFS_SERV_PARAM_EVENT_ENABLE:
             ret = 0;
+            if (s_op->req->u.mgmt_setparam.value.type !=
+                PVFS_MGMT_PARAM_TYPE_STRING ||
+                s_op->req->u.mgmt_setparam.value.u.string_value == NULL)
+            {
+                js_p->error_code = -PVFS_EINVAL;
+                return SM_ACTION_COMPLETE;
+            }
             PINT_event_enable(s_op->req->u.mgmt_setparam.value.u.string_value);
             js_p->error_code = ret;
             return SM_ACTION_COMPLETE;
 
         case PVFS_SERV_PARAM_EVENT_DISABLE:
+            if (s_op->req->u.mgmt_setparam.value.type !=
+                PVFS_MGMT_PARAM_TYPE_STRING ||
+                s_op->req->u.mgmt_setparam.value.u.string_value == NULL)
+            {
+                js_p->error_code = -PVFS_EINVAL;
+                return SM_ACTION_COMPLETE;
+            }
             PINT_event_disable(s_op->req->u.mgmt_setparam.value.u.string_value);
             js_p->error_code = 0;
             return SM_ACTION_COMPLETE;
