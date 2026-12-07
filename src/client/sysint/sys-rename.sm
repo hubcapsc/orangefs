@@ -1092,9 +1092,11 @@ static PINT_sm_action rename_chdirent_setup_msgpair(
             js_p->error_code = -PVFS_ENOTDIR;
             return SM_ACTION_COMPLETE;
         }
-        /* TODO: what about other cases? */
-        js_p->error_code = -PVFS_EINVAL;
-        return SM_ACTION_COMPLETE;
+        /*
+         * POSIX rename lets any non-directory replace any other
+         * non-directory. A regular file may replace a symlink and a
+         * symlink may replace a regular file.
+         */
     }
 
     /* do the fsid's match? */
