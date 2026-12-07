@@ -2339,6 +2339,32 @@ static int server_purge_unexpected_recv_machines(void)
     return 0;
 }
 
+/* Drop a request that will not run a state machine.
+ *
+ * unexpected_map() has already moved s_op onto inprogress_sop_list.
+ * server_state_machine_terminate() only frees the smcb, so the op has
+ * to be unlinked here, and the BMI buffer freed before the address
+ * ref is dropped. The unexpected-free function pointer lives in that
+ * address info.
+ */
+static void server_release_unexpected_request(PINT_server_op *s_op)
+{
+    if (ENCODING_IS_VALID(s_op->decoded.enc_type))
+    {
+        PVFS_hint_free(&s_op->decoded.stub_dec.req.hints);
+        PINT_decode_release(&s_op->decoded, PINT_DECODE_REQ);
+        s_op->decoded.enc_type = -1;
+    }
+    if (s_op->unexp_bmi_buff.buffer)
+    {
+        BMI_unexpected_free(s_op->unexp_bmi_buff.addr,
+                            s_op->unexp_bmi_buff.buffer);
+        BMI_set_info(s_op->unexp_bmi_buff.addr, BMI_DEC_ADDR_REF, NULL);
+        s_op->unexp_bmi_buff.buffer = NULL;
+    }
+    qlist_del(&s_op->next);
+}
+
 /* server_state_machine_start()
  *
  * initializes fields in the s_op structure and begins execution of
@@ -2397,6 +2423,7 @@ int server_state_machine_start(
     else
     {
         PVFS_perror_gossip("Error: PINT_decode failure", ret);
+        server_release_unexpected_request(s_op);
         return ret;
     }
     /* Remove s_op from posted_sop_list and move it to the inprogress_sop_list */
@@ -2443,7 +2470,7 @@ int server_state_machine_start(
          */ 
         gossip_err("Error: server does not implement request type: %d\n",
                    (int)s_op->req->op);
-        PINT_decode_release(&(s_op->decoded),PINT_DECODE_REQ);
+        server_release_unexpected_request(s_op);
         return -PVFS_ENOSYS;
     }
 
